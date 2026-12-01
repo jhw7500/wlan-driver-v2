@@ -45,9 +45,38 @@ functions = (
 Path(sys.argv[2]).write_text("".join(function(p, n) for p, n in functions))
 PY
 
+# mlan_main_process() drops wlan_get_hw_spec_complete()'s return value and
+# would go on to walk every interface's queues in the same iteration. It is
+# too large to run here, so check its structure: the call must be followed
+# by a NotReady break. This is a structural [change] check, not a behaviour
+# test.
+structure_rc=0
+python3 - "$ROOT/mlan/mlan_shim.c" <<'PY' || structure_rc=1
+import re
+import sys
+from pathlib import Path
+
+source = Path(sys.argv[1]).read_text()
+start = re.search(r"(?m)^mlan_status mlan_main_process\(", source)
+end = source.find("\n}\n", start.start()) if start else -1
+if not start or end < 0:
+    raise SystemExit("production function not found: mlan_main_process")
+body = re.sub(r"/\*.*?\*/|//[^\n]*", " ", source[start.start():end], flags=re.S)
+body = re.sub(r"\s+", " ", body)
+name = "main_process stops the iteration after a failed hw spec completion"
+pattern = (r"wlan_get_hw_spec_complete\(pmadapter\); if \(pmadapter->hw_status"
+           r" == WlanHardwareStatusNotReady\) break;")
+if re.search(pattern, body):
+    print("PASS priv-lock [change]: " + name)
+else:
+    print("FAIL priv-lock [change]: " + name)
+    raise SystemExit(1)
+PY
+
 CFLAGS="-std=gnu11 -O0 -g -DSTA_SUPPORT -DUAP_SUPPORT -DSD9098 -DPCIE9098 -I$ROOT/mlan -I$OUT"
 WARNINGS="-Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -Wno-sign-compare -Wno-pointer-to-int-cast"
 
 cc $CFLAGS $WARNINGS "$HERE/priv_lock_init_host_test.c" \
 	-o "$OUT/priv_lock_init_host_test"
 "$OUT/priv_lock_init_host_test"
+exit "$structure_rc"
