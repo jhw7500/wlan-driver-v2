@@ -142,6 +142,79 @@ t_void wlan_release_cmd_lock(mlan_adapter *pmadapter)
 {
 }
 
+/* MASSERT() in mlan_shutdown_fw() refers to this global (mlan_shim.c). */
+t_void (*assert_callback)(t_void *pmoal_handle, t_u32 cond) = MNULL;
+
+/* Recorders used by the extracted mlan_shutdown_fw(),
+ * wlan_get_hw_spec_complete() and wlan_init_fw_complete(). */
+static int free_priv_calls;
+static int init_interface_calls;
+static int hw_spec_cb_calls;
+static int init_fw_complete_calls;
+static mlan_status init_fw_complete_status;
+
+t_void wlan_free_priv(mlan_private *pmpriv)
+{
+	free_priv_calls++;
+}
+
+t_void wlan_cancel_all_pending_cmd(pmlan_adapter pmadapter, t_u8 flag)
+{
+}
+
+mlan_status wlan_shutdown_fw_complete(pmlan_adapter pmadapter)
+{
+	return MLAN_STATUS_SUCCESS;
+}
+
+mlan_status wlan_prepare_cmd(pmlan_private priv, t_u16 cmd_no,
+			     t_u16 cmd_action, t_u32 cmd_oid,
+			     t_void *pioctl_buf, t_void *pdata_buf)
+{
+	return MLAN_STATUS_SUCCESS;
+}
+
+/* wlan_init_interface() ends by calling wlan_init_priv_fw(); the steps
+ * before it (priv allocation, ops binding, wmm init) are not under test. */
+static mlan_status wlan_init_priv_fw(pmlan_adapter pmadapter);
+static mlan_status wlan_init_interface(pmlan_adapter pmadapter)
+{
+	init_interface_calls++;
+	return wlan_init_priv_fw(pmadapter);
+}
+
+static t_void *t_memset(t_void *pmoal, t_void *pmem, t_u8 byte, t_u32 num)
+{
+	return __builtin_memset(pmem, byte, num);
+}
+
+static t_void *t_memcpy_ext(t_void *pmoal, t_void *pdest, const t_void *psrc,
+			    t_u32 num, t_u32 dest_size)
+{
+	return __builtin_memcpy(pdest, psrc, num < dest_size ? num : dest_size);
+}
+
+static mlan_status t_get_hw_spec_complete(t_void *pmoal, mlan_status status,
+					  pmlan_hw_info phw,
+					  pmlan_bss_tbl ptbl)
+{
+	hw_spec_cb_calls++;
+	return MLAN_STATUS_SUCCESS;
+}
+
+static mlan_status t_init_fw_complete(t_void *pmoal, mlan_status status)
+{
+	init_fw_complete_calls++;
+	init_fw_complete_status = status;
+	return MLAN_STATUS_SUCCESS;
+}
+
+static mlan_status t_ioctl_complete(t_void *pmoal, pmlan_ioctl_req pioctl_req,
+				    mlan_status status)
+{
+	return MLAN_STATUS_SUCCESS;
+}
+
 #include "extracted.c"
 
 static mlan_adapter adapter;
@@ -158,7 +231,14 @@ static void setup(int priv_num)
 	adapter.callbacks.moal_spin_lock = t_spin;
 	adapter.callbacks.moal_spin_unlock = t_spin;
 	adapter.callbacks.moal_get_host_time_ns = t_host_time_ns;
+	adapter.callbacks.moal_memset = t_memset;
+	adapter.callbacks.moal_memcpy_ext = t_memcpy_ext;
+	adapter.callbacks.moal_get_hw_spec_complete = t_get_hw_spec_complete;
+	adapter.callbacks.moal_init_fw_complete = t_init_fw_complete;
+	adapter.callbacks.moal_ioctl_complete = t_ioctl_complete;
 	util_init_list((pmlan_linked_list)&adapter.cmd_pending_q);
+	util_init_list((pmlan_linked_list)&adapter.ioctl_pending_q);
+	util_init_list((pmlan_linked_list)&adapter.rx_data_queue);
 	/* WlanHardwareStatusReady is 0, so start from a non-ready state to
 	 * observe whether wlan_init_priv_fw() declares the hardware ready. */
 	adapter.hw_status = WlanHardwareStatusInitializing;
@@ -176,6 +256,11 @@ static void setup(int priv_num)
 	hw_spec_calls = 0;
 	init_cmd_calls = 0;
 	main_process_calls = 0;
+	free_priv_calls = 0;
+	init_interface_calls = 0;
+	hw_spec_cb_calls = 0;
+	init_fw_complete_calls = 0;
+	init_fw_complete_status = MLAN_STATUS_SUCCESS;
 }
 
 static void release_all(void)
@@ -206,6 +291,19 @@ static void check_secondary_failure(t_void **slot, const char *label)
 	snprintf(name, sizeof(name), "%s: hw_status not ready", label);
 	expect_int("change", adapter.hw_status == WlanHardwareStatusReady, 0,
 		   name);
+	snprintf(name, sizeof(name), "%s: hw_status NotReady", label);
+	expect_int("change", adapter.hw_status == WlanHardwareStatusNotReady, 1,
+		   name);
+
+	/* MOAL's failure path: mlan_shutdown_fw(), then mlan_unregister()
+	 * whose wlan_free_adapter() runs wlan_free_lock_list(). */
+	ret = mlan_shutdown_fw(&adapter);
+	snprintf(name, sizeof(name), "%s: shutdown returns success", label);
+	expect_int("keep", ret, MLAN_STATUS_SUCCESS, name);
+	snprintf(name, sizeof(name),
+		 "%s: shutdown skips wlan_free_priv of uninitialized privs",
+		 label);
+	expect_int("change", free_priv_calls, 0, name);
 
 	wlan_free_lock_list(&adapter);
 	snprintf(name, sizeof(name), "%s: cleanup leaves no allocated lock",
@@ -245,6 +343,50 @@ static void check_success(int priv_num, const char *label)
 	release_all();
 }
 
+/* The failure surfaces in mlan_main_process(), which drops the return value
+ * of wlan_get_hw_spec_complete(); MOAL learns about it only through the
+ * init-fw-complete callback. */
+static void check_hw_spec_complete(int inject, const char *label)
+{
+	char name[160];
+	mlan_status ret;
+
+	setup(2);
+	if (inject)
+		fail_slot = &privs[1].link_snapshot_lock;
+	ret = wlan_get_hw_spec_complete(&adapter);
+	snprintf(name, sizeof(name), "%s: hw spec callback once", label);
+	expect_int("keep", hw_spec_cb_calls, 1, name);
+	snprintf(name, sizeof(name), "%s: wlan_init_interface once", label);
+	expect_int("keep", init_interface_calls, 1, name);
+	if (inject) {
+		snprintf(name, sizeof(name), "%s: returns failure", label);
+		expect_int("keep", ret, MLAN_STATUS_FAILURE, name);
+		snprintf(name, sizeof(name), "%s: init-fw-complete reported once",
+			 label);
+		expect_int("change", init_fw_complete_calls, 1, name);
+		snprintf(name, sizeof(name),
+			 "%s: init-fw-complete reports failure", label);
+		expect_int("change", init_fw_complete_status,
+			   MLAN_STATUS_FAILURE, name);
+		snprintf(name, sizeof(name), "%s: hw_status NotReady", label);
+		expect_int("change",
+			   adapter.hw_status == WlanHardwareStatusNotReady, 1,
+			   name);
+	} else {
+		snprintf(name, sizeof(name), "%s: returns success", label);
+		expect_int("keep", ret, MLAN_STATUS_SUCCESS, name);
+		snprintf(name, sizeof(name), "%s: no init-fw-complete here",
+			 label);
+		expect_int("keep", init_fw_complete_calls, 0, name);
+		snprintf(name, sizeof(name), "%s: hw_status ready", label);
+		expect_int("keep", adapter.hw_status == WlanHardwareStatusReady,
+			   1, name);
+	}
+	wlan_free_lock_list(&adapter);
+	release_all();
+}
+
 int main(void)
 {
 	check_secondary_failure(&privs[1].link_snapshot_lock,
@@ -253,6 +395,8 @@ int main(void)
 				"rx_pkt_lock of interface 1");
 	check_success(2, "two interfaces");
 	check_success(1, "one interface");
+	check_hw_spec_complete(1, "hw spec complete, lock failure");
+	check_hw_spec_complete(0, "hw spec complete, success");
 
 	printf("priv-lock host test: %d change check(s), %d keep check(s), %d failure(s)\n",
 	       change_checks, keep_checks, failures);

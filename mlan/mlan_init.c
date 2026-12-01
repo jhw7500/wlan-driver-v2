@@ -1901,8 +1901,12 @@ static mlan_status wlan_init_priv_fw(pmlan_adapter pmadapter)
 
 	/* Locks of the second and later interfaces. Stop on failure like the
 	 * first interface does in mlan_register(); locks already allocated
-	 * are released by wlan_free_adapter() through wlan_free_lock_list(). */
+	 * are released by wlan_free_adapter() through wlan_free_lock_list().
+	 * The list heads of those interfaces were never initialized, so mark
+	 * the adapter NotReady: mlan_shutdown_fw() then skips wlan_free_priv(),
+	 * which would take their NULL locks. */
 	if (wlan_init_priv_lock_list(pmadapter, 1) != MLAN_STATUS_SUCCESS) {
+		pmadapter->hw_status = WlanHardwareStatusNotReady;
 		ret = MLAN_STATUS_FAILURE;
 		goto done;
 	}
@@ -2312,8 +2316,15 @@ mlan_status wlan_get_hw_spec_complete(pmlan_adapter pmadapter)
 #ifdef MFG_CMD_SUPPORT
 	}
 #endif
-	if (pmadapter->hw_status == WlanHardwareStatusInitializing)
+	if (pmadapter->hw_status == WlanHardwareStatusInitializing) {
 		ret = wlan_init_interface(pmadapter);
+		/* mlan_main_process() drops this return value. Report the
+		 * failure through the init-fw-complete callback, as the
+		 * get_hw_spec failure above does, instead of leaving MOAL to
+		 * time out. */
+		if (ret == MLAN_STATUS_FAILURE)
+			wlan_init_fw_complete(pmadapter);
+	}
 	LEAVE();
 	return ret;
 }
