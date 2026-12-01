@@ -1638,6 +1638,12 @@ process_start:
 				pmadapter->hw_status =
 					WlanHardwareStatusInitializing;
 				wlan_get_hw_spec_complete(pmadapter);
+				/* A failed interface init leaves the adapter
+				 * NotReady with uninitialized interfaces; stop
+				 * before this iteration walks their queues. */
+				if (pmadapter->hw_status ==
+				    WlanHardwareStatusNotReady)
+					break;
 			}
 		} else {
 			wlan_release_cmd_lock(pmadapter);
