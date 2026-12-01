@@ -159,7 +159,9 @@ static int process_ratebitmapcfg(int argc, char *argv[]);
 static int process_ratemaxcfg(int argc, char *argv[]);
 static int process_mcstiercfg(int argc, char *argv[]);
 static int process_antcfgnss(int argc, char *argv[]);
-/* Prints the antcfg derived NSS limit (user_htstream) in one line. */
+/* Prints the advertised-NSS intent (user_htstream) in one line. antcfgnss is
+ * its only runtime input (#41); the output keeps its historical "(antcfg)"
+ * label. */
 static int get_user_htstream(t_u32 *out);
 static void print_nss_intent(const char *indent, t_u32 uh);
 static int process_httxcfg(int argc, char *argv[]);
