@@ -9,6 +9,9 @@ mlan WLAN 드라이버에서 공간 스트림 수(NSS / MIMO)를 제어하고 �
   PR #42). `antcfg`는 **순수 물리(RF chain) 전용**이다 — SET 시 광고 intent
   (`user_htstream`)를 파생 갱신하던 겸용 해석은 2026-09-01 제거됐다(런타임 SET과
   `antcfg=` 모듈 파라미터 init 경로 모두). antcfg SET은 이제 intent를 건드리지 않는다.
+  RF_ANTENNA SET 응답 처리(`wlan_ret_802_11_rf_antenna`)에 남아 있던 같은 재계산은
+  이슈 #133에서 지웠다. 그 전 드라이버는 FW가 받아들인 SET 뒤 intent 니블을 마스크
+  비트 수로 다시 썼다(연결 해제 상태 `antcfg 0x303 0x303` → `0x2222`).
 - 상태는 3층으로 구분한다: **물리 mask**(`antcfg` GET) / **광고 intent**(`antcfgnss`
   GET, `user_htstream`) / **실효 NSS**(연결 후 `iw dev <if> link`·`getdatarate`).
   세 층은 서로 다른 상태이며 일치할 의무가 없다 — 아래 "상태 3층 계약" 참조.
@@ -278,7 +281,7 @@ dmesg -w | grep -E 'ANTCFG_DIAG|ASSOC_NSS_DIAG|SCAN_WEDGE_DIAG'
 
 - `mapp/mlanutl/mlanutl.c` `process_set_get_tx_rx_ant`, `get_user_htstream`
 - `mlinux/moal_eth_ioctl.c` `woal_priv_set_get_tx_rx_ant`, `woal_priv_get_antcfg_nss`
-- `mlan/mlan_misc.c` `wlan_radio_ioctl_ant_cfg` (host intent 계산)
+- `mlan/mlan_misc.c` `wlan_radio_ioctl_ant_cfg` (물리 mask 전달, intent 미변경)
 - `mlan/mlan_cmdevt.c` `wlan_cmd_802_11_rf_antenna`,
   `wlan_ret_802_11_rf_antenna` (HostCmd 요청/응답)
 - `mlan/mlan_11ac.c`, `mlan/mlan_11ax.c` (association NSS/MCS map)
@@ -320,7 +323,8 @@ mlanutl mlan0 antcfgnss 0x2121    # SET: 5Gtx=2 5Grx=1 2Gtx=2 2Grx=1 (0x 접두 
 - 활성 연결 중에도 SET 가능(RF_ANTENNA의 연결 중 거부 제약 없음). 단 광고 반영은
   다음 (re)association부터다.
 - ~~순서 제약~~ **해소(2026-09-01)**: `antcfg` SET과 `antcfg=` 모듈 파라미터의
-  `user_htstream` 재계산이 제거되어(이슈 #41 ③) 이 intent를 덮어쓰는 경로가 없다.
+  `user_htstream` 재계산이 제거되어(이슈 #41 ③, RF_ANTENNA SET 응답 경로는 이슈 #133)
+  이 intent를 덮어쓰는 경로가 없다.
   이 명령이 `user_htstream`의 유일한 런타임 입력이며, SET 순서 제약도 없다.
 - 이관 완료(이슈 #41 → wlan-package#220 종결): 광고 NSS 입력의 정식 경로가 이
   명령으로 옮겨졌고, `antcfg`는 순수 물리(RF chain) 전용이 됐다. 부팅 경로는

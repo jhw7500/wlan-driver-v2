@@ -7446,8 +7446,8 @@ mlan_status wlan_ret_get_hw_spec(pmlan_private pmpriv, HostCmd_DS_COMMAND *resp,
 	defined(SDAW693) || defined(PCIEAW693) || defined(PCIEIW624) ||        \
 	defined(USBIW624) || defined(SD9097)
 	pmadapter->user_htstream = pmadapter->hw_dev_mcs_support;
-	/** separate stream config for 2.4G and 5G, will be changed according to
-	 * antenna cfg
+	/** separate stream config for 2.4G and 5G. After this power-on default
+	 * only MLAN_OID_ANT_NSS_CFG changes it; antcfg is physical-only (#41)
 	 */
 	if (pmadapter->fw_bands & BAND_A)
 		pmadapter->user_htstream |= (pmadapter->user_htstream << 8);
@@ -8766,8 +8766,6 @@ mlan_status wlan_ret_802_11_rf_antenna(pmlan_private pmpriv,
 	defined(SDAW693) || defined(PCIEAW693) || defined(PCIEIW624) ||        \
 	defined(USBIW624) || defined(SD9097)
 	mlan_adapter *pmadapter = pmpriv->adapter;
-	t_u8 ant_tx_set = MFALSE;
-	t_u8 ant_rx_set = MFALSE;
 #endif
 	typedef struct _HostCmd_DS_802_11_RF_ANTENNA_1X1 {
 		/** Action */
@@ -8824,41 +8822,12 @@ mlan_status wlan_ret_802_11_rf_antenna(pmlan_private pmpriv,
 			   IS_CARD9097(pmadapter->card_type)) {
 			tx_ant_mode &= 0x0303;
 			rx_ant_mode &= 0x0303;
-			/* Only a SET response carries host intent. A GET just
-			 * reports firmware state, which can revert on its own;
-			 * letting it write back turns any read (e.g. the
-			 * nl80211 one at supplicant start) into a silent reset
-			 * of the configured NSS, since the assoc IEs are built
-			 * from user_htstream.
+			/* antcfg is physical-only (issues #41, #133): neither
+			 * a SET nor a GET response derives the advertised-NSS
+			 * intent (user_htstream) from the antenna masks.
+			 * MLAN_OID_ANT_NSS_CFG is its only runtime input; this
+			 * handler just reports it next to the masks.
 			 */
-			ant_tx_set = (wlan_le16_to_cpu(pantenna->action_tx) ==
-				      HostCmd_ACT_SET_TX);
-			ant_rx_set = (wlan_le16_to_cpu(pantenna->action_rx) ==
-				      HostCmd_ACT_SET_RX);
-			/** 2G antcfg TX */
-			if (ant_tx_set && (tx_ant_mode & 0x00FF)) {
-				pmadapter->user_htstream &= ~0xF0;
-				pmadapter->user_htstream |=
-					(bitcount(tx_ant_mode & 0x00FF) << 4);
-			}
-			/* 5G antcfg tx */
-			if (ant_tx_set && (tx_ant_mode & 0xFF00)) {
-				pmadapter->user_htstream &= ~0xF000;
-				pmadapter->user_htstream |=
-					(bitcount(tx_ant_mode & 0xFF00) << 12);
-			}
-			/* 2G antcfg RX */
-			if (ant_rx_set && (rx_ant_mode & 0x00FF)) {
-				pmadapter->user_htstream &= ~0xF;
-				pmadapter->user_htstream |=
-					bitcount(rx_ant_mode & 0x00FF);
-			}
-			/* 5G antcfg RX */
-			if (ant_rx_set && (rx_ant_mode & 0xFF00)) {
-				pmadapter->user_htstream &= ~0xF00;
-				pmadapter->user_htstream |=
-					(bitcount(rx_ant_mode & 0xFF00) << 8);
-			}
 			if ((IS_CARDAW693(pmadapter->card_type)) ||
 			    (IS_CARDIW624(pmadapter->card_type))) {
 				tx_ant_mode_6g &= 0x03;
