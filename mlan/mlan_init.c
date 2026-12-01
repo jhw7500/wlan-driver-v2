@@ -1899,7 +1899,13 @@ static mlan_status wlan_init_priv_fw(pmlan_adapter pmadapter)
 
 	ENTER();
 
-	wlan_init_priv_lock_list(pmadapter, 1);
+	/* Locks of the second and later interfaces. Stop on failure like the
+	 * first interface does in mlan_register(); locks already allocated
+	 * are released by wlan_free_adapter() through wlan_free_lock_list(). */
+	if (wlan_init_priv_lock_list(pmadapter, 1) != MLAN_STATUS_SUCCESS) {
+		ret = MLAN_STATUS_FAILURE;
+		goto done;
+	}
 	for (i = 0; i < pmadapter->priv_num; i++) {
 		if (pmadapter->priv[i]) {
 			priv = pmadapter->priv[i];
