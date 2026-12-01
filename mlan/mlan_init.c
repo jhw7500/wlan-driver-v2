@@ -2199,6 +2199,14 @@ static mlan_status wlan_init_interface(pmlan_adapter pmadapter)
 						(t_u8 **)&pmadapter->priv[i]);
 				if (ret != MLAN_STATUS_SUCCESS ||
 				    !pmadapter->priv[i]) {
+					/* Interfaces allocated earlier in this
+					 * loop are only zero-filled; their locks
+					 * and lists come from wlan_init_priv_fw().
+					 * Mark the adapter NotReady like a lock
+					 * failure there, so main_process and
+					 * mlan_shutdown_fw() leave them alone. */
+					pmadapter->hw_status =
+						WlanHardwareStatusNotReady;
 					ret = MLAN_STATUS_FAILURE;
 					goto error;
 				}
