@@ -38,9 +38,11 @@ functions = (
     ("mlan_init.c", "wlan_init_priv_lock_list"),
     ("mlan_init.c", "wlan_free_lock_list"),
     ("mlan_init.c", "wlan_init_priv_fw"),
+    ("mlan_init.c", "wlan_init_interface"),
     ("mlan_init.c", "wlan_init_fw_complete"),
     ("mlan_init.c", "wlan_get_hw_spec_complete"),
     ("mlan_shim.c", "mlan_shutdown_fw"),
+    ("mlan_shim.c", "mlan_unregister"),
 )
 Path(sys.argv[2]).write_text("".join(function(p, n) for p, n in functions))
 PY

@@ -174,13 +174,68 @@ mlan_status wlan_prepare_cmd(pmlan_private priv, t_u16 cmd_no,
 	return MLAN_STATUS_SUCCESS;
 }
 
-/* wlan_init_interface() ends by calling wlan_init_priv_fw(); the steps
- * before it (priv allocation, ops binding, wmm init) are not under test. */
-static mlan_status wlan_init_priv_fw(pmlan_adapter pmadapter);
-static mlan_status wlan_init_interface(pmlan_adapter pmadapter)
+/* The extracted wlan_init_interface() binds ops from this table (defined in
+ * mlan_shim.c in production) and runs wlan_wmm_init() before
+ * wlan_init_priv_fw(). */
+static mlan_operations test_sta_ops = {
+	.init_cmd = t_init_cmd,
+	.bss_role = MLAN_BSS_ROLE_STA,
+};
+pmlan_operations mlan_ops[] = {&test_sta_ops, MNULL};
+
+t_void wlan_wmm_init(pmlan_adapter pmadapter)
 {
 	init_interface_calls++;
-	return wlan_init_priv_fw(pmadapter);
+}
+
+/* mlan_unregister() calls wlan_free_adapter(), whose lock release is
+ * wlan_free_lock_list(). */
+t_void wlan_free_adapter(pmlan_adapter pmadapter)
+{
+	wlan_free_lock_list(pmadapter);
+}
+
+/* Interface structures come from moal_malloc(); one allocation can fail. */
+#define MAX_HEAP 8
+static void *heap[MAX_HEAP];
+static int heap_count;
+static int alloc_calls;
+static int alloc_fail_at;
+static int heap_frees;
+
+static mlan_status t_malloc(t_void *pmoal, t_u32 size, t_u32 flag,
+			    t_u8 **ppbuf)
+{
+	void *p;
+
+	if (alloc_calls++ == alloc_fail_at || heap_count >= MAX_HEAP) {
+		*ppbuf = MNULL;
+		return MLAN_STATUS_FAILURE;
+	}
+	p = calloc(1, size);
+	if (!p) {
+		*ppbuf = MNULL;
+		return MLAN_STATUS_FAILURE;
+	}
+	heap[heap_count++] = p;
+	*ppbuf = p;
+	return MLAN_STATUS_SUCCESS;
+}
+
+static mlan_status t_mfree(t_void *pmoal, t_u8 *pbuf)
+{
+	int i;
+
+	for (i = 0; i < heap_count; i++) {
+		if (heap[i] == pbuf) {
+			heap[i] = heap[--heap_count];
+			free(pbuf);
+			heap_frees++;
+			return MLAN_STATUS_SUCCESS;
+		}
+	}
+	/* The static test adapter and interfaces are not heap memory. */
+	return MLAN_STATUS_SUCCESS;
 }
 
 static t_void *t_memset(t_void *pmoal, t_void *pmem, t_u8 byte, t_u32 num)
@@ -236,6 +291,8 @@ static void setup(int priv_num)
 	adapter.callbacks.moal_get_hw_spec_complete = t_get_hw_spec_complete;
 	adapter.callbacks.moal_init_fw_complete = t_init_fw_complete;
 	adapter.callbacks.moal_ioctl_complete = t_ioctl_complete;
+	adapter.callbacks.moal_malloc = t_malloc;
+	adapter.callbacks.moal_mfree = t_mfree;
 	util_init_list((pmlan_linked_list)&adapter.cmd_pending_q);
 	util_init_list((pmlan_linked_list)&adapter.ioctl_pending_q);
 	util_init_list((pmlan_linked_list)&adapter.rx_data_queue);
@@ -244,10 +301,15 @@ static void setup(int priv_num)
 	adapter.hw_status = WlanHardwareStatusInitializing;
 	adapter.priv_num = priv_num;
 	for (i = 0; i < priv_num; i++) {
+		adapter.bss_attr[i].active = MTRUE;
+		adapter.bss_attr[i].bss_type = MLAN_BSS_TYPE_STA;
 		adapter.priv[i] = &privs[i];
 		privs[i].adapter = &adapter;
 		privs[i].ops.init_cmd = t_init_cmd;
 	}
+	alloc_calls = 0;
+	alloc_fail_at = -1;
+	heap_frees = 0;
 	fail_slot = MNULL;
 	injected_failures = 0;
 	null_frees = 0;
@@ -267,6 +329,8 @@ static void release_all(void)
 {
 	while (live_count)
 		free(live_locks[--live_count]);
+	while (heap_count)
+		free(heap[--heap_count]);
 }
 
 static void check_secondary_failure(t_void **slot, const char *label)
@@ -357,7 +421,8 @@ static void check_hw_spec_complete(int inject, const char *label)
 	ret = wlan_get_hw_spec_complete(&adapter);
 	snprintf(name, sizeof(name), "%s: hw spec callback once", label);
 	expect_int("keep", hw_spec_cb_calls, 1, name);
-	snprintf(name, sizeof(name), "%s: wlan_init_interface once", label);
+	snprintf(name, sizeof(name), "%s: wlan_init_interface reaches wmm init",
+		 label);
 	expect_int("keep", init_interface_calls, 1, name);
 	if (inject) {
 		snprintf(name, sizeof(name), "%s: returns failure", label);
@@ -387,8 +452,71 @@ static void check_hw_spec_complete(int inject, const char *label)
 	release_all();
 }
 
+/* Issue #136: wlan_init_interface() allocates the interfaces that
+ * mlan_register() did not create. Interface 0 exists; interfaces 1 and 2 are
+ * active. With alloc_fail_at 1, interface 1 is allocated and zero-filled
+ * (priv_num 2) and interface 2's allocation fails before
+ * wlan_init_priv_fw() prepares interface 1's locks and lists. */
+static void check_new_interface(int fail, const char *label)
+{
+	char name[160];
+	mlan_status ret;
+
+	setup(1);
+	adapter.bss_attr[1].active = MTRUE;
+	adapter.bss_attr[1].bss_type = MLAN_BSS_TYPE_STA;
+	adapter.bss_attr[2].active = MTRUE;
+	adapter.bss_attr[2].bss_type = MLAN_BSS_TYPE_STA;
+	if (fail)
+		alloc_fail_at = 1;
+	ret = wlan_get_hw_spec_complete(&adapter);
+	snprintf(name, sizeof(name), "%s: interfaces counted", label);
+	expect_int("keep", adapter.priv_num, fail ? 2 : 3, name);
+	if (fail) {
+		snprintf(name, sizeof(name), "%s: returns failure", label);
+		expect_int("keep", ret, MLAN_STATUS_FAILURE, name);
+		snprintf(name, sizeof(name), "%s: stops before wmm init", label);
+		expect_int("keep", init_interface_calls, 0, name);
+		snprintf(name, sizeof(name), "%s: init-fw-complete reports failure",
+			 label);
+		expect_int("keep",
+			   init_fw_complete_calls == 1 &&
+				   init_fw_complete_status ==
+					   MLAN_STATUS_FAILURE,
+			   1, name);
+		snprintf(name, sizeof(name), "%s: hw_status NotReady", label);
+		expect_int("change",
+			   adapter.hw_status == WlanHardwareStatusNotReady, 1,
+			   name);
+		ret = mlan_shutdown_fw(&adapter);
+		snprintf(name, sizeof(name),
+			 "%s: shutdown skips wlan_free_priv", label);
+		expect_int("change", free_priv_calls, 0, name);
+	} else {
+		snprintf(name, sizeof(name), "%s: returns success", label);
+		expect_int("keep", ret, MLAN_STATUS_SUCCESS, name);
+		snprintf(name, sizeof(name), "%s: no init-fw-complete here",
+			 label);
+		expect_int("keep", init_fw_complete_calls, 0, name);
+		snprintf(name, sizeof(name), "%s: hw_status ready", label);
+		expect_int("keep", adapter.hw_status == WlanHardwareStatusReady,
+			   1, name);
+	}
+	mlan_unregister(&adapter);
+	snprintf(name, sizeof(name),
+		 "%s: unregister frees the allocated interfaces", label);
+	expect_int("keep", heap_frees, fail ? 1 : 2, name);
+	snprintf(name, sizeof(name), "%s: no interface memory left", label);
+	expect_int("keep", heap_count, 0, name);
+	snprintf(name, sizeof(name), "%s: cleanup frees no NULL lock", label);
+	expect_int("keep", null_frees, 0, name);
+	release_all();
+}
+
 int main(void)
 {
+	check_new_interface(1, "interface 2 allocation fails");
+	check_new_interface(0, "new interfaces allocated");
 	check_secondary_failure(&privs[1].link_snapshot_lock,
 				"link_snapshot_lock of interface 1");
 	check_secondary_failure(&privs[1].rx_pkt_lock,
