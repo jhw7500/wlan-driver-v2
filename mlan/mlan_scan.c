@@ -6932,6 +6932,14 @@ static mlan_status wlan_update_nonTx_bss_desc(mlan_adapter *pmadapter,
 		bytes_left -= (element_len + 2);
 	}
 done:
+	/* The caller takes pnew_entry->pbeacon_buf over only on success, so a
+	 * rejected profile has to release the buffer allocated above here.
+	 */
+	if (ret != MLAN_STATUS_SUCCESS && pbuf) {
+		pcb->moal_mfree(pmadapter->pmoal_handle, pbuf);
+		pnew_entry->pbeacon_buf = MNULL;
+		pnew_entry->beacon_buf_size = 0;
+	}
 	LEAVE();
 	return ret;
 }
