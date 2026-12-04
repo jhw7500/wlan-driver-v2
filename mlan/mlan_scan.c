@@ -2964,16 +2964,28 @@ static mlan_status wlan_interpret_bss_desc_with_ie(pmlan_adapter pmadapter,
 				 * element_id:element_len:oui:MAC Address:SSID
 				 * length:SSID
 				 */
-				t_u8 trans_ssid_len = *(
-					pcurrent_ptr +
-					sizeof(IEEEtypes_Header_t) +
-					sizeof(owe_oui) + MLAN_MAC_ADDR_LENGTH);
+				t_u8 trans_ssid_len = 0;
 
+				if (element_len >
+				    sizeof(owe_oui) + MLAN_MAC_ADDR_LENGTH)
+					trans_ssid_len = *(
+						pcurrent_ptr +
+						sizeof(IEEEtypes_Header_t) +
+						sizeof(owe_oui) +
+						MLAN_MAC_ADDR_LENGTH);
+
+				/* Ignore an element that is too short for the
+				 * SSID it declares, or whose SSID length is 0
+				 * or above the maximum, and go on with the
+				 * next element.
+				 */
 				if (!trans_ssid_len ||
-				    trans_ssid_len > MRVDRV_MAX_SSID_LENGTH) {
-					bytes_left_for_current_beacon = 0;
-					continue;
-				}
+				    trans_ssid_len > MRVDRV_MAX_SSID_LENGTH ||
+				    element_len < sizeof(owe_oui) +
+							  MLAN_MAC_ADDR_LENGTH +
+							  sizeof(t_u8) +
+							  trans_ssid_len)
+					break;
 				if (!pcap_info->privacy)
 					pbss_entry->owe_transition_mode =
 						OWE_TRANS_MODE_OPEN;
@@ -6620,16 +6632,28 @@ static mlan_status wlan_update_nonTx_bss_desc(mlan_adapter *pmadapter,
 				 * element_id:element_len:oui:MAC Address:SSID
 				 * length:SSID
 				 */
-				t_u8 trans_ssid_len = *(
-					pcurrent_ptr +
-					sizeof(IEEEtypes_Header_t) +
-					sizeof(owe_oui) + MLAN_MAC_ADDR_LENGTH);
+				t_u8 trans_ssid_len = 0;
 
+				if (element_len >
+				    sizeof(owe_oui) + MLAN_MAC_ADDR_LENGTH)
+					trans_ssid_len = *(
+						pcurrent_ptr +
+						sizeof(IEEEtypes_Header_t) +
+						sizeof(owe_oui) +
+						MLAN_MAC_ADDR_LENGTH);
+
+				/* Ignore an element that is too short for the
+				 * SSID it declares, or whose SSID length is 0
+				 * or above the maximum, and go on with the
+				 * next element.
+				 */
 				if (!trans_ssid_len ||
-				    trans_ssid_len > MRVDRV_MAX_SSID_LENGTH) {
-					bytes_left = 0;
-					continue;
-				}
+				    trans_ssid_len > MRVDRV_MAX_SSID_LENGTH ||
+				    element_len < sizeof(owe_oui) +
+							  MLAN_MAC_ADDR_LENGTH +
+							  sizeof(t_u8) +
+							  trans_ssid_len)
+					break;
 
 				if (!pnew_entry->cap_info.privacy)
 					pnew_entry->owe_transition_mode =
