@@ -4051,6 +4051,12 @@ static void wlan_check_sta_vendor_ies(pmlan_adapter pmadapter,
 		}
 		switch (element_id) {
 		case VENDOR_SPECIFIC_221:
+			/* Ignore an element that is too short for the OUI and
+			 * OUI type that this branch compares and lists, and go
+			 * on with the next element.
+			 */
+			if (element_len < VENDOR_OUI_LEN)
+				break;
 			pvendor_ie = (IEEEtypes_VendorSpecific_t *)pcurrent_ptr;
 			if (!memcmp(pmadapter, pvendor_ie->vend_hdr.oui,
 				    apple_oui, sizeof(apple_oui))) {
@@ -4487,6 +4493,12 @@ t_u8 wlan_is_wmm_ie_present(pmlan_adapter pmadapter, t_u8 *pbuf, t_u16 buf_len)
 		}
 		switch (element_id) {
 		case VENDOR_SPECIFIC_221:
+			/* Ignore an element that is too short for the OUI and
+			 * OUI type that is compared below, and go on with the
+			 * next element.
+			 */
+			if (element_len < sizeof(wmm_oui))
+				break;
 			pvendor_ie = (IEEEtypes_VendorSpecific_t *)pcurrent_ptr;
 			if (!memcmp(pmadapter, pvendor_ie->vend_hdr.oui,
 				    wmm_oui, sizeof(wmm_oui))) {
