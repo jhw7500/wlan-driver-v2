@@ -86,9 +86,9 @@ static void check_wmm_ie_present(const char *scenario, enum shape shape,
 
 static const struct subject subjects[] = {
 	{"wlan_check_sta_vendor_ies", APPLE_OUI_TYPE, OUI_TYPE_LEN,
-	 check_sta_vendor_ies},
+	 check_sta_vendor_ies, OUI_TYPE_LEN},
 	{"wlan_is_wmm_ie_present", WMM_OUI_TYPE, OUI_TYPE_LEN,
-	 check_wmm_ie_present},
+	 check_wmm_ie_present, OUI_TYPE_LEN},
 };
 
 int main(int argc, char **argv)

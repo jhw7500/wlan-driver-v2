@@ -1097,6 +1097,10 @@ static int woal_cfg80211_assoc_ies_cfg(moal_private *priv, const t_u8 *ie,
 
 	t_u8 multiap_oui[] = {0x50, 0x6f, 0x9a, 0x1b};
 	t_u8 multiap_flag = 0;
+	/* Compared in place of a vendor element that is too short for the OUI
+	 * and OUI type: all zero, so it is none of the OUIs above.
+	 */
+	static const IEEEtypes_VendorSpecific_t no_oui = {0};
 
 	while (bytes_left >= 2) {
 		element_id =
@@ -1124,6 +1128,11 @@ static int woal_cfg80211_assoc_ies_cfg(moal_private *priv, const t_u8 *ie,
 		case VENDOR_SPECIFIC_221:
 			pvendor_ie = (const IEEEtypes_VendorSpecific_t *)
 				pcurrent_ptr;
+			/* An element that is too short for the OUI and OUI
+			 * type is none of the elements told apart below.
+			 */
+			if (element_len < sizeof(wps_oui))
+				pvendor_ie = &no_oui;
 			if (!memcmp(pvendor_ie->vend_hdr.oui, wps_oui,
 				    sizeof(pvendor_ie->vend_hdr.oui)) &&
 			    (pvendor_ie->vend_hdr.oui_type == wps_oui[3])) {
@@ -1137,9 +1146,15 @@ static int woal_cfg80211_assoc_ies_cfg(moal_private *priv, const t_u8 *ie,
 				}
 			}
 
+			/* The Multi-AP flag is the first byte behind the vendor
+			 * header.  A Multi-AP element that ends before it
+			 * configures nothing and is handed on below like any
+			 * other vendor element.
+			 */
 			if (!memcmp(pvendor_ie->vend_hdr.oui, multiap_oui,
 				    sizeof(pvendor_ie->vend_hdr.oui)) &&
-			    (pvendor_ie->vend_hdr.oui_type == multiap_oui[3])) {
+			    (pvendor_ie->vend_hdr.oui_type == multiap_oui[3]) &&
+			    total_ie_len > (int)sizeof(pvendor_ie->vend_hdr)) {
 				multiap_flag = pvendor_ie->data[0];
 				if (woal_multi_ap_cfg(priv, wait_option,
 						      multiap_flag, 0) !=
@@ -5661,7 +5676,10 @@ static int woal_find_wps_ie_in_probereq(const t_u8 *ie, size_t len)
 		ie_len = *(pos + 1);
 		if ((ie_len + 2) > left_len)
 			break;
-		if (ie_id == VENDOR_SPECIFIC_221) {
+		/* A vendor element that is too short for the OUI and OUI type
+		 * that are compared below is not a WPS element.
+		 */
+		if (ie_id == VENDOR_SPECIFIC_221 && ie_len >= sizeof(wps_oui)) {
 			pvendor_ie = (const IEEEtypes_VendorSpecific_t *)pos;
 			if (!memcmp(pvendor_ie->vend_hdr.oui, wps_oui,
 				    sizeof(pvendor_ie->vend_hdr.oui)) &&

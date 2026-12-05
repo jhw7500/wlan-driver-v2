@@ -902,6 +902,12 @@ static t_u8 woal_find_wpa_ies(const t_u8 *ie, int len,
 				sys_config);
 			break;
 		case VENDOR_SPECIFIC_221:
+			/* Ignore an element that is too short for the OUI and
+			 * OUI type that are compared below, and go on with the
+			 * next element.
+			 */
+			if (element_len < sizeof(wpa_oui))
+				break;
 			pvendor_ie = (const IEEEtypes_VendorSpecific_t *)
 				pcurrent_ptr;
 			if (!memcmp(pvendor_ie->vend_hdr.oui, wpa_oui,
@@ -965,6 +971,12 @@ static t_void woal_set_wmm_ies(moal_private *priv, const t_u8 *ie, int len,
 		}
 		switch (element_id) {
 		case VENDOR_SPECIFIC_221:
+			/* Ignore an element that is too short for the OUI and
+			 * OUI type that are compared below, and go on with the
+			 * next element.
+			 */
+			if (element_len < sizeof(wmm_oui))
+				break;
 			pvendor_ie = (const IEEEtypes_VendorSpecific_t *)
 				pcurrent_ptr;
 			if (!memcmp(pvendor_ie->vend_hdr.oui, wmm_oui,

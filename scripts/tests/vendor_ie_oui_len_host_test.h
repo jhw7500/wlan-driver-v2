@@ -1,9 +1,9 @@
 /* The layer-independent part of the host test for issue #147: the checks, the
- * buffers and the scenario loop.  vendor_ie_oui_len_mlan_host_test.c includes
- * it behind the system headers and the driver headers.  It is a header of its
- * own because the functions of the issue lie in two layers that cannot share
- * a translation unit: mlan redefines memcmp() with four arguments, the
- * mlinux functions call the one with three.
+ * buffers and the scenario loop.  vendor_ie_oui_len_mlan_host_test.c and
+ * vendor_ie_oui_len_moal_host_test.c include it behind the system headers and
+ * the driver headers.  It is a header of its own because the functions of the
+ * issue lie in two layers that cannot share a translation unit: mlan redefines
+ * memcmp() with four arguments, the mlinux functions call the one with three.
  *
  * The functions walk a list of elements and tell vendor elements apart by the
  * four bytes behind the element header, the OUI and the OUI type.  A vendor
@@ -13,6 +13,11 @@
  *                     OUI and OUI type that the function looks for
  *  - full:            one vendor element that holds all four
  *  - short_then_full: an empty vendor element in front of a full one
+ *
+ * A function that reads further into a vendor element than the OUI and OUI
+ * type also gets the elements that hold those four bytes and end before the
+ * last byte it reads: its short_end names the first body length that holds
+ * all it reads.
  *
  * The runner builds the test twice.
  *  - guard build: the buffer is followed by GUARD bytes.  Behind a short
@@ -51,6 +56,10 @@ struct subject {
 	 */
 	void (*check)(const char *scenario, enum shape shape, t_u8 body_len,
 		      t_u8 *ie, t_u32 len);
+	/* body lengths below this one are short for the function: OUI_TYPE_LEN
+	 * unless it reads further into the element than the OUI and OUI type
+	 */
+	t_u8 short_end;
 };
 
 static int failures;
@@ -114,7 +123,7 @@ static t_u8 *build_list(const struct subject *subject, enum shape shape,
 					 subject->full_len);
 #if GUARD
 	__builtin_memset(pos, 0, GUARD);
-	if (shape == SHAPE_SHORT)
+	if (shape == SHAPE_SHORT && body_len < OUI_TYPE_LEN)
 		__builtin_memcpy(pos, subject->oui_type + body_len,
 				 OUI_TYPE_LEN - body_len);
 #endif
@@ -156,7 +165,7 @@ static int run_subjects(const char *layer, const struct subject *subjects,
 	t_u8 body_len;
 
 	for (i = 0; i < count; i++) {
-		for (body_len = 0; body_len < OUI_TYPE_LEN; body_len++)
+		for (body_len = 0; body_len < subjects[i].short_end; body_len++)
 			ran += run_scenario(&subjects[i], SHAPE_SHORT,
 					    body_len, only);
 		ran += run_scenario(&subjects[i], SHAPE_FULL, 0, only);
