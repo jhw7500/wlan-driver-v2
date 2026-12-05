@@ -4179,6 +4179,10 @@ static t_u16 woal_get_specific_ie(const t_u8 *ie, size_t len, t_u8 *ie_out,
 	const u8 p2p_oui[4] = {0x50, 0x6f, 0x9a, 0x09};
 	const u8 wfd_oui[4] = {0x50, 0x6f, 0x9a, 0x0a};
 	const t_u8 wmm_oui[4] = {0x00, 0x50, 0xf2, 0x02};
+	/* Compared in place of a vendor element that is too short for the OUI
+	 * and OUI type: all zero, so it is none of the OUIs above.
+	 */
+	static const IEEEtypes_VendorSpecific_t no_oui = {0};
 
 	ENTER();
 	while (left_len >= 2) {
@@ -4188,6 +4192,11 @@ static t_u16 woal_get_specific_ie(const t_u8 *ie, size_t len, t_u8 *ie_out,
 			break;
 		if (id == VENDOR_SPECIFIC_221) {
 			pvendor_ie = (const IEEEtypes_VendorSpecific_t *)pos;
+			/* An element that is too short for the OUI and OUI
+			 * type is none of the elements told apart below.
+			 */
+			if (length < (int)sizeof(wps_oui))
+				pvendor_ie = &no_oui;
 			if (!memcmp(pvendor_ie->vend_hdr.oui, wmm_oui,
 				    sizeof(pvendor_ie->vend_hdr.oui)) &&
 			    pvendor_ie->vend_hdr.oui_type == wmm_oui[3]) {
@@ -4464,6 +4473,10 @@ static t_u16 woal_filter_beacon_ies(moal_private *priv, const t_u8 *ie,
 	const u8 p2p_oui[4] = {0x50, 0x6f, 0x9a, 0x09};
 	const u8 wfd_oui[4] = {0x50, 0x6f, 0x9a, 0x0a};
 	const t_u8 wmm_oui[4] = {0x00, 0x50, 0xf2, 0x02};
+	/* Compared in place of a vendor element that is too short for the OUI
+	 * and OUI type: all zero, so it is none of the OUIs above.
+	 */
+	static const IEEEtypes_VendorSpecific_t no_oui = {0};
 	t_u8 find_p2p_ie = MFALSE;
 	t_u8 enable_11d = MFALSE;
 	t_u8 ext_id = 0;
@@ -4670,6 +4683,11 @@ static t_u16 woal_filter_beacon_ies(moal_private *priv, const t_u8 *ie,
 		case VENDOR_SPECIFIC_221:
 			/* filter out wmm ie */
 			pvendor_ie = (const IEEEtypes_VendorSpecific_t *)pos;
+			/* An element that is too short for the OUI and OUI
+			 * type is none of the elements told apart below.
+			 */
+			if (length < (int)sizeof(wps_oui))
+				pvendor_ie = &no_oui;
 			if (!memcmp(pvendor_ie->vend_hdr.oui, wmm_oui,
 				    sizeof(pvendor_ie->vend_hdr.oui)) &&
 			    pvendor_ie->vend_hdr.oui_type == wmm_oui[3]) {
@@ -4805,6 +4823,12 @@ static t_u16 woal_is_selected_registrar_on(const t_u8 *ie, size_t len)
 			break;
 		switch (id) {
 		case VENDOR_SPECIFIC_221:
+			/* Ignore an element that is too short for the OUI and
+			 * OUI type that are compared below, and go on with the
+			 * next element.
+			 */
+			if (length < (int)sizeof(wps_oui))
+				break;
 			pvendor_ie = (const IEEEtypes_VendorSpecific_t *)pos;
 			if (!memcmp(pvendor_ie->vend_hdr.oui, wps_oui,
 				    sizeof(pvendor_ie->vend_hdr.oui)) &&
