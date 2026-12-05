@@ -342,9 +342,7 @@ static void mark_untouched(BSSDescriptor_t *desc)
 }
 
 /* What the transition BSSID and SSID bytes hold after the same run without an
- * OWE element.  An ignored element has to leave exactly that.  They are not
- * all UNTOUCHED: wlan_update_nonTx_bss_desc() clears the first bytes of the
- * transition BSSID when it takes the profile's SSID.
+ * OWE element.  An ignored element has to leave exactly that.
  */
 static struct {
 	t_u8 mac[MLAN_MAC_ADDR_LENGTH];

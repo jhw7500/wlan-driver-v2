@@ -2925,6 +2925,12 @@ static mlan_status wlan_interpret_bss_desc_with_ie(pmlan_adapter pmadapter,
 			break;
 
 		case VENDOR_SPECIFIC_221:
+			/* Ignore an element that is too short for the OUI and
+			 * OUI type that the branches below read, and go on
+			 * with the next element.
+			 */
+			if (element_len < sizeof(wpa_oui))
+				break;
 			pvendor_ie = (IEEEtypes_VendorSpecific_t *)pcurrent_ptr;
 
 			if (!memcmp(pmadapter, pvendor_ie->vend_hdr.oui,
@@ -6506,7 +6512,7 @@ static mlan_status wlan_update_nonTx_bss_desc(mlan_adapter *pmadapter,
 				continue;
 			}
 			// coverity[bad_memset:SUPPRESS]
-			memset(pmadapter, (t_u8 *)&pnew_entry->ssid.ssid, 0,
+			memset(pmadapter, (t_u8 *)&pnew_entry->ssid, 0,
 			       sizeof(mlan_802_11_ssid));
 			pnew_entry->ssid.ssid_len = element_len;
 			memcpy_ext(pmadapter, pnew_entry->ssid.ssid,
@@ -6592,6 +6598,12 @@ static mlan_status wlan_update_nonTx_bss_desc(mlan_adapter *pmadapter,
 			break;
 
 		case VENDOR_SPECIFIC_221:
+			/* Ignore an element that is too short for the OUI and
+			 * OUI type that the branches below read, and go on
+			 * with the next element.
+			 */
+			if (element_len < sizeof(wpa_oui))
+				break;
 			pvendor_ie = (IEEEtypes_VendorSpecific_t *)pcurrent_ptr;
 
 			if (!memcmp(pmadapter, pvendor_ie->vend_hdr.oui,
