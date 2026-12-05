@@ -1,9 +1,9 @@
 #!/bin/bash
-# Run the vendor element handling of nine functions outside the scan parsers
-# natively and check that none of them compares the OUI and OUI type of a
-# vendor element that is too short to hold them (#147).  The functions are
-# copied verbatim out of mlan/ and mlinux/.  An argument selects one scenario
-# by name.
+# Run the vendor element handling of eleven functions outside the scan parsers
+# natively and check that none of them reads the OUI, the OUI type or a byte
+# behind them out of a vendor element that is too short to hold it (#147).  The
+# functions are copied verbatim out of mlan/ and mlinux/.  An argument selects
+# one scenario by name.
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -33,9 +33,11 @@ extract_function() {
 	}
 }
 
-for fn in wlan_check_sta_vendor_ies wlan_is_wmm_ie_present; do
+for fn in wlan_check_sta_vendor_ies wlan_is_wmm_ie_present \
+	wlan_get_multi_ap_ie; do
 	extract_function "$ROOT/mlan/mlan_misc.c" "$fn"
 done
+extract_function "$ROOT/mlan/mlan_sta_rx.c" wlan_process_tdls_action_frame
 for fn in woal_find_wpa_ies woal_set_wmm_ies; do
 	extract_function "$ROOT/mlinux/moal_uap_cfg80211.c" "$fn"
 done

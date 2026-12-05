@@ -263,6 +263,15 @@ void wlan_process_tdls_action_frame(pmlan_private priv, t_u8 *pbuf, t_u32 len)
 			PRINTM(MDAT_D, "TDLS qos info %x\n", sta_ptr->qos_info);
 			break;
 		case VENDOR_SPECIFIC_221:
+			/* The QoS info of a WMM element is the byte behind the
+			 * vendor header.  Ignore an element that ends before
+			 * it: one that is too short for the OUI and OUI type
+			 * that is compared below, and a WMM element without
+			 * QoS info.
+			 */
+			if (pos[1] + sizeof(IEEEtypes_Header_t) <=
+			    sizeof(IEEEtypes_VendorHeader_t))
+				break;
 			pvendor_ie = (IEEEtypes_VendorHeader_t *)pos;
 			if (!memcmp(priv->adapter, pvendor_ie->oui, wmm_oui,
 				    sizeof(wmm_oui))) {

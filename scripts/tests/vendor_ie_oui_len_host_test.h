@@ -17,7 +17,8 @@
  * A function that reads further into a vendor element than the OUI and OUI
  * type also gets the elements that hold those four bytes and end before the
  * last byte it reads: its short_end names the first body length that holds
- * all it reads.
+ * all it reads.  A function that compares the OUI alone reads three bytes, and
+ * its short_end is three.
  *
  * The runner builds the test twice.
  *  - guard build: the buffer is followed by GUARD bytes.  Behind a short
@@ -58,6 +59,7 @@ struct subject {
 		      t_u8 *ie, t_u32 len);
 	/* body lengths below this one are short for the function: OUI_TYPE_LEN
 	 * unless it reads further into the element than the OUI and OUI type
+	 * or compares the OUI alone
 	 */
 	t_u8 short_end;
 };
