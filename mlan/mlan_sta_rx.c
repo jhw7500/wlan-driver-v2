@@ -194,6 +194,11 @@ void wlan_process_tdls_action_frame(pmlan_private priv, t_u8 *pbuf, t_u32 len)
 	for (end = pos + ie_len; pos + 1 < end; pos += 2 + pos[1]) {
 		if (pos + 2 + pos[1] > end)
 			break;
+		/* A branch below that reads a fixed size of an element first
+		 * checks that the element holds it.  A shorter element is
+		 * ignored: the station entry takes neither a part of it nor
+		 * the bytes behind it.
+		 */
 		switch (*pos) {
 		case SUPPORTED_RATES:
 			sta_ptr->rate_len =
@@ -210,6 +215,9 @@ void wlan_process_tdls_action_frame(pmlan_private priv, t_u8 *pbuf, t_u32 len)
 			sta_ptr->rate_len += rate_len;
 			break;
 		case HT_CAPABILITY:
+			if (pos[1] < sizeof(IEEEtypes_HTCap_t) -
+					     sizeof(IEEEtypes_Header_t))
+				break;
 			memcpy_ext(priv->adapter, (t_u8 *)&sta_ptr->HTcap, pos,
 				   sizeof(IEEEtypes_HTCap_t),
 				   sizeof(IEEEtypes_HTCap_t));
@@ -220,6 +228,9 @@ void wlan_process_tdls_action_frame(pmlan_private priv, t_u8 *pbuf, t_u32 len)
 					MAX_DATA_DUMP_LEN));
 			break;
 		case HT_OPERATION:
+			if (pos[1] < sizeof(IEEEtypes_HTInfo_t) -
+					     sizeof(IEEEtypes_Header_t))
+				break;
 			memcpy_ext(priv->adapter, &sta_ptr->HTInfo, pos,
 				   sizeof(IEEEtypes_HTInfo_t),
 				   sizeof(IEEEtypes_HTInfo_t));
@@ -229,6 +240,9 @@ void wlan_process_tdls_action_frame(pmlan_private priv, t_u8 *pbuf, t_u32 len)
 					MAX_DATA_DUMP_LEN));
 			break;
 		case BSSCO_2040:
+			if (pos[1] < sizeof(IEEEtypes_2040BSSCo_t) -
+					     sizeof(IEEEtypes_Header_t))
+				break;
 			memcpy_ext(priv->adapter, (t_u8 *)&sta_ptr->BSSCO_20_40,
 				   pos, sizeof(IEEEtypes_2040BSSCo_t),
 				   sizeof(IEEEtypes_2040BSSCo_t));
@@ -258,6 +272,8 @@ void wlan_process_tdls_action_frame(pmlan_private priv, t_u8 *pbuf, t_u32 len)
 					    sizeof(IEEEtypes_Header_t));
 			break;
 		case QOS_INFO:
+			if (pos[1] < 1)
+				break;
 			sta_ptr->qos_info = pos[2];
 			sta_ptr->is_wmm_enabled = MTRUE;
 			PRINTM(MDAT_D, "TDLS qos info %x\n", sta_ptr->qos_info);
@@ -285,12 +301,18 @@ void wlan_process_tdls_action_frame(pmlan_private priv, t_u8 *pbuf, t_u32 len)
 			}
 			break;
 		case LINK_ID:
+			if (pos[1] < sizeof(IEEEtypes_LinkIDElement_t) -
+					     sizeof(IEEEtypes_Header_t))
+				break;
 			memcpy_ext(priv->adapter, (t_u8 *)&sta_ptr->link_ie,
 				   pos, sizeof(IEEEtypes_LinkIDElement_t),
 				   sizeof(IEEEtypes_LinkIDElement_t));
 			break;
 
 		case VHT_CAPABILITY:
+			if (pos[1] < sizeof(IEEEtypes_VHTCap_t) -
+					     sizeof(IEEEtypes_Header_t))
+				break;
 			memcpy_ext(priv->adapter, (t_u8 *)&sta_ptr->vht_cap,
 				   pos, sizeof(IEEEtypes_VHTCap_t),
 				   sizeof(IEEEtypes_VHTCap_t));
@@ -301,6 +323,9 @@ void wlan_process_tdls_action_frame(pmlan_private priv, t_u8 *pbuf, t_u32 len)
 					MAX_DATA_DUMP_LEN));
 			break;
 		case VHT_OPERATION:
+			if (pos[1] < sizeof(IEEEtypes_VHTOprat_t) -
+					     sizeof(IEEEtypes_Header_t))
+				break;
 			memcpy_ext(priv->adapter, (t_u8 *)&sta_ptr->vht_oprat,
 				   pos, sizeof(IEEEtypes_VHTOprat_t),
 				   sizeof(IEEEtypes_VHTOprat_t));
@@ -310,6 +335,9 @@ void wlan_process_tdls_action_frame(pmlan_private priv, t_u8 *pbuf, t_u32 len)
 					MAX_DATA_DUMP_LEN));
 			break;
 		case AID_INFO:
+			if (pos[1] < sizeof(IEEEtypes_AID_t) -
+					     sizeof(IEEEtypes_Header_t))
+				break;
 			memcpy_ext(priv->adapter, (t_u8 *)&sta_ptr->aid_info,
 				   pos, sizeof(IEEEtypes_AID_t),
 				   sizeof(IEEEtypes_AID_t));
@@ -319,6 +347,11 @@ void wlan_process_tdls_action_frame(pmlan_private priv, t_u8 *pbuf, t_u32 len)
 					MAX_DATA_DUMP_LEN));
 			break;
 		case EXTENSION:
+			/* The extension ID is the first byte of the body.  The
+			 * HE branches copy the element up to its length.
+			 */
+			if (pos[1] < 1)
+				break;
 			ext_ie = (IEEEtypes_Extension_t *)pos;
 			if (ext_ie->ext_id == HE_CAPABILITY) {
 				memcpy_ext(priv->adapter,
