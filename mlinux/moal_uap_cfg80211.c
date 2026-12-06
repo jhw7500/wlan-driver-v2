@@ -739,6 +739,10 @@ static t_u8 woal_check_rsn_ie(const IEEEtypes_Rsn_t *rsn_ie,
 	count = woal_le16_to_cpu(rsn_ie->pairwise_cipher.count);
 	if (count < 1)
 		return MFALSE;
+	/* Read the pairwise list only when the element holds all of it. */
+	if (left - (int)sizeof(IEEEtypes_Rsn_t) <
+	    count * (int)sizeof(wpa_suite))
+		return MFALSE;
 
 	for (i = 0; i < count; i++) {
 		switch (rsn_ie->pairwise_cipher.list[i].type) {
@@ -821,6 +825,10 @@ static t_u8 woal_check_wpa_ie(const IEEEtypes_Wpa_t *wpa_ie,
 	}
 	count = woal_le16_to_cpu(wpa_ie->pairwise_cipher.count);
 	if (count < 1)
+		return MFALSE;
+	/* Read the pairwise list only when the element holds all of it. */
+	if (left - (int)sizeof(IEEEtypes_Wpa_t) <
+	    count * (int)sizeof(wpa_suite))
 		return MFALSE;
 
 	for (i = 0; i < count; i++) {
