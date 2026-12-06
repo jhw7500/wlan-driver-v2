@@ -4143,7 +4143,11 @@ static t_u8 wlan_get_multi_ap_ie(pmlan_adapter pmadapter, t_u8 *pbuf,
 			continue;
 		}
 
-		if (element_id == VENDOR_SPECIFIC_221) {
+		/* A vendor element that is too short for the OUI that is
+		 * compared below is no Multi-AP element.
+		 */
+		if (element_id == VENDOR_SPECIFIC_221 &&
+		    element_len >= sizeof(multi_ap_oui)) {
 			pvendor_ie = (IEEEtypes_Generic_t *)pcurrent_ptr;
 			if (!memcmp(pmadapter, pvendor_ie->data, multi_ap_oui,
 				    sizeof(multi_ap_oui))) {
