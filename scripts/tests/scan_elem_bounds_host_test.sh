@@ -2,8 +2,9 @@
 # Run the vendor element and SSID element handling of the two scan parsers in
 # mlan/mlan_scan.c natively and check that a vendor element shorter than its
 # OUI and OUI type is ignored and that taking a profile's SSID leaves the
-# fields behind the SSID field alone (#145).  An argument selects one scenario
-# by name.
+# fields behind the SSID field alone (#145).  It also checks that the pairwise
+# cipher lookup on a WPA or RSN element reads nothing past the element (#151).
+# An argument selects one scenario by name.
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
