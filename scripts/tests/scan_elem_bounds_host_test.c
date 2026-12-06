@@ -1,4 +1,4 @@
-/* Host test for issue #145.
+/* Host test for issues #145 and #151.
  *
  * Both scan parsers of mlan/mlan_scan.c, wlan_interpret_bss_desc_with_ie()
  * and wlan_update_nonTx_bss_desc(), tell vendor elements apart by the four
@@ -12,6 +12,12 @@
  * It also checks the SSID element of wlan_update_nonTx_bss_desc(): taking the
  * profile's SSID clears the entry's SSID field and nothing else, so the OWE
  * transition BSSID that lies behind that field keeps its value.
+ *
+ * For #151 it checks the pairwise cipher lookup that the compatibility check
+ * makes on a recorded WPA or RSN element: is_wpa_oui_present(),
+ * is_rsn_oui_present() and is_rsn_oui_present_in_wpa_ie().  An element that
+ * does not hold its group cipher, its pairwise count and every pairwise suite
+ * that count announces carries no suite for them.
  *
  * mlan/mlan_scan.c is included whole so that the test can call the static
  * parsers.  The first one is called directly with the bytes of one scan
@@ -30,7 +36,8 @@
  *    exact size, so the sanitizer stops the test at the first read beyond
  *    one.
  *
- * [change] checks fail on the code before #145.  [keep] checks hold on both.
+ * [change] checks fail on the code before the fix they belong to (#145 or
+ * #151).  [keep] checks hold on both.
  *
  * With one argument the test runs only the scenario of that name.
  */
@@ -780,6 +787,192 @@ static void nontx_ssid_behind_owe(const char *scenario, int unused)
 		    1, "transition BSSID is the element's");
 }
 
+/* ---- #151: the pairwise cipher lookup on a recorded element ----
+ *
+ * Each case starts from a complete element and declares a body length that
+ * may be shorter.  In the guard build the rest of the complete element stays
+ * behind the declared one, so a lookup that reads past the declared length
+ * finds the suite it looks for there.  The address sanitizer build allocates
+ * the declared element alone.  The configured element lives in the 256-byte
+ * array mlan_private.wpa_ie, so there the rest stays behind it in both builds.
+ */
+#ifdef SCAN_TEST_NO_GUARD
+#define KEEP_REST 0
+#else
+#define KEEP_REST 1
+#endif
+
+enum cipher_owner { OWNER_WPA, OWNER_RSN, OWNER_CONFIGURED };
+
+static const char *const suite_names[] = {"WEP40", "TKIP",     "CCMP",
+					  "WEP104", "GCMP",   "GCMP-256",
+					  "CCMP-256"};
+
+/* body: OUI and OUI type, version, group cipher, pairwise count, CCMP */
+static const t_u8 wpa_ccmp[] = {WPA_IE, 16,   0x00, 0x50, 0xf2, 0x01,
+				0x01,   0x00, 0x00, 0x50, 0xf2, 0x02,
+				0x01,   0x00, 0x00, 0x50, 0xf2, 0x04};
+/* the same with two pairwise suites, TKIP and CCMP */
+static const t_u8 wpa_tkip_ccmp[] = {
+	WPA_IE, 20,   0x00, 0x50, 0xf2, 0x01, 0x01, 0x00, 0x00, 0x50, 0xf2,
+	0x02,   0x02, 0x00, 0x00, 0x50, 0xf2, 0x02, 0x00, 0x50, 0xf2, 0x04};
+/* body: version, group cipher, pairwise count, CCMP */
+static const t_u8 rsn_ccmp[] = {RSN_IE, 12,   0x01, 0x00, 0x00, 0x0f, 0xac,
+				0x02,   0x01, 0x00, 0x00, 0x0f, 0xac, 0x04};
+static const t_u8 rsn_tkip_ccmp[] = {RSN_IE, 16,   0x01, 0x00, 0x00, 0x0f,
+				     0xac,   0x02, 0x02, 0x00, 0x00, 0x0f,
+				     0xac,   0x02, 0x00, 0x0f, 0xac, 0x04};
+
+static void check_lookup(const char *scenario, const char *kind, int owner,
+			 const t_u8 *full, t_u32 full_len, t_u32 declared_len,
+			 t_u32 suite, long expected)
+{
+	const t_u32 size = sizeof(IEEEtypes_Header_t) + declared_len;
+	const t_u32 copy = KEEP_REST ? full_len : size;
+	char name[64];
+	t_u8 *elem;
+	long found;
+
+	reset_case();
+	if (size > full_len || full_len > sizeof(priv.wpa_ie)) {
+		harness_errors++;
+		return;
+	}
+	if (owner == OWNER_CONFIGURED) {
+		__builtin_memcpy(priv.wpa_ie, full, full_len);
+		priv.wpa_ie[1] = (t_u8)declared_len;
+		/* as wlan_set_wpa_ie_helper() stores it */
+		priv.wpa_ie_len = (t_u8)size;
+		found = is_rsn_oui_present_in_wpa_ie(&priv, suite);
+		snprintf(name, sizeof(name), "is_rsn_oui_present_in_wpa_ie(%s)",
+			 suite_names[suite]);
+		expect_long(kind, scenario, found, expected, name);
+		return;
+	}
+	__builtin_memset(beyond, 0, sizeof(beyond));
+	elem = guarded_alloc(copy, 0);
+	if (!elem)
+		return;
+	__builtin_memcpy(elem, full, copy);
+	elem[1] = (t_u8)declared_len;
+	if (owner == OWNER_WPA) {
+		out.desc.pwpa_ie = (IEEEtypes_VendorSpecific_t *)elem;
+		found = is_wpa_oui_present(&adapter, &out.desc, suite);
+		snprintf(name, sizeof(name), "is_wpa_oui_present(%s)",
+			 suite_names[suite]);
+	} else {
+		out.desc.prsn_ie = (IEEEtypes_Generic_t *)elem;
+		found = is_rsn_oui_present(&adapter, &out.desc, suite);
+		snprintf(name, sizeof(name), "is_rsn_oui_present(%s)",
+			 suite_names[suite]);
+	}
+	expect_long(kind, scenario, found, expected, name);
+}
+
+/* The body ends before the end of the pairwise count: no suite. */
+static void cipher_wpa_short(const char *scenario, int declared_len)
+{
+	check_lookup(scenario, "change", OWNER_WPA, wpa_ccmp, sizeof(wpa_ccmp),
+		     declared_len, CIPHER_SUITE_CCMP, MLAN_OUI_NOT_PRESENT);
+}
+
+static void cipher_rsn_short(const char *scenario, int declared_len)
+{
+	check_lookup(scenario, "change", OWNER_RSN, rsn_ccmp, sizeof(rsn_ccmp),
+		     declared_len, CIPHER_SUITE_CCMP, MLAN_OUI_NOT_PRESENT);
+}
+
+static void cipher_configured_short(const char *scenario, int declared_len)
+{
+	check_lookup(scenario, "change", OWNER_CONFIGURED, rsn_ccmp,
+		     sizeof(rsn_ccmp), declared_len, CIPHER_SUITE_CCMP,
+		     MLAN_OUI_NOT_PRESENT);
+}
+
+/* The count announces two suites and the body holds the first one, TKIP.
+ * The element is ignored, so not even TKIP is found.
+ */
+static void cipher_wpa_count_over(const char *scenario, int suite)
+{
+	check_lookup(scenario, "change", OWNER_WPA, wpa_tkip_ccmp,
+		     sizeof(wpa_tkip_ccmp), sizeof(wpa_tkip_ccmp) - 6, suite,
+		     MLAN_OUI_NOT_PRESENT);
+}
+
+static void cipher_rsn_count_over(const char *scenario, int suite)
+{
+	check_lookup(scenario, "change", OWNER_RSN, rsn_tkip_ccmp,
+		     sizeof(rsn_tkip_ccmp), sizeof(rsn_tkip_ccmp) - 6, suite,
+		     MLAN_OUI_NOT_PRESENT);
+}
+
+static void cipher_configured_count_over(const char *scenario, int suite)
+{
+	check_lookup(scenario, "change", OWNER_CONFIGURED, rsn_tkip_ccmp,
+		     sizeof(rsn_tkip_ccmp), sizeof(rsn_tkip_ccmp) - 6, suite,
+		     MLAN_OUI_NOT_PRESENT);
+}
+
+/* The body ends two bytes into the last of the two suites the count
+ * announces, CCMP.
+ */
+static void cipher_partial_suite(const char *scenario, int owner)
+{
+	const t_u8 *full = owner == OWNER_WPA ? wpa_tkip_ccmp : rsn_tkip_ccmp;
+	const t_u32 len = owner == OWNER_WPA ? sizeof(wpa_tkip_ccmp) :
+					       sizeof(rsn_tkip_ccmp);
+
+	check_lookup(scenario, "change", owner, full, len, len - 2 - 2,
+		     CIPHER_SUITE_CCMP, MLAN_OUI_NOT_PRESENT);
+}
+
+/* The list ends exactly where the body ends. */
+static void cipher_exact_fit(const char *scenario, int owner)
+{
+	const t_u8 *full = owner == OWNER_WPA ? wpa_tkip_ccmp : rsn_tkip_ccmp;
+	const t_u32 len = owner == OWNER_WPA ? sizeof(wpa_tkip_ccmp) :
+					       sizeof(rsn_tkip_ccmp);
+
+	check_lookup(scenario, "keep", owner, full, len, len - 2,
+		     CIPHER_SUITE_TKIP, MLAN_OUI_PRESENT);
+	check_lookup(scenario, "keep", owner, full, len, len - 2,
+		     CIPHER_SUITE_CCMP, MLAN_OUI_PRESENT);
+	check_lookup(scenario, "keep", owner, full, len, len - 2,
+		     CIPHER_SUITE_WEP40, MLAN_OUI_NOT_PRESENT);
+}
+
+/* A configured element of 256 bytes, the most the driver accepts.  Its
+ * length does not fit wpa_ie_len, which then reads 0; the element still
+ * holds 61 suites, the last of them CCMP.
+ */
+static void cipher_configured_full_array(const char *scenario, int unused)
+{
+	t_u8 full[256];
+	t_u32 pos = 0, i;
+
+	full[pos++] = RSN_IE;
+	full[pos++] = sizeof(full) - sizeof(IEEEtypes_Header_t);
+	full[pos++] = 0x01; /* version */
+	full[pos++] = 0x00;
+	__builtin_memcpy(full + pos, rsn_oui[CIPHER_SUITE_TKIP], 4);
+	pos += 4;
+	full[pos++] = 61; /* pairwise count */
+	full[pos++] = 0x00;
+	for (i = 0; i < 60; i++, pos += 4)
+		__builtin_memcpy(full + pos, rsn_oui[CIPHER_SUITE_TKIP], 4);
+	__builtin_memcpy(full + pos, rsn_oui[CIPHER_SUITE_CCMP], 4);
+	pos += 4;
+	full[pos++] = 0x00; /* AKM count */
+	full[pos++] = 0x00;
+	if (pos != sizeof(full)) {
+		harness_errors++;
+		return;
+	}
+	check_lookup(scenario, "keep", OWNER_CONFIGURED, full, sizeof(full),
+		     sizeof(full) - sizeof(IEEEtypes_Header_t),
+		     CIPHER_SUITE_CCMP, MLAN_OUI_PRESENT);
+}
+
 static const struct {
 	const char *name;
 	void (*run)(const char *scenario, int arg);
@@ -804,6 +997,31 @@ static const struct {
 	{"nontx-short-wpa-last-1", nontx_short_wpa_last, 1},
 	{"nontx-short-wpa-last-2", nontx_short_wpa_last, 2},
 	{"nontx-short-wpa-last-3", nontx_short_wpa_last, 3},
+	{"cipher-wpa-exact-fit", cipher_exact_fit, OWNER_WPA},
+	{"cipher-rsn-exact-fit", cipher_exact_fit, OWNER_RSN},
+	{"cipher-configured-exact-fit", cipher_exact_fit, OWNER_CONFIGURED},
+	{"cipher-configured-full-array", cipher_configured_full_array, 0},
+	{"cipher-wpa-short-4", cipher_wpa_short, 4},
+	{"cipher-wpa-short-5", cipher_wpa_short, 5},
+	{"cipher-wpa-short-10", cipher_wpa_short, 10},
+	{"cipher-wpa-short-11", cipher_wpa_short, 11},
+	{"cipher-rsn-short-3", cipher_rsn_short, 3},
+	{"cipher-rsn-short-6", cipher_rsn_short, 6},
+	{"cipher-rsn-short-7", cipher_rsn_short, 7},
+	{"cipher-configured-short-3", cipher_configured_short, 3},
+	{"cipher-configured-short-7", cipher_configured_short, 7},
+	{"cipher-wpa-count-over-ccmp", cipher_wpa_count_over, CIPHER_SUITE_CCMP},
+	{"cipher-wpa-count-over-tkip", cipher_wpa_count_over, CIPHER_SUITE_TKIP},
+	{"cipher-rsn-count-over-ccmp", cipher_rsn_count_over, CIPHER_SUITE_CCMP},
+	{"cipher-rsn-count-over-tkip", cipher_rsn_count_over, CIPHER_SUITE_TKIP},
+	{"cipher-configured-count-over-ccmp", cipher_configured_count_over,
+	 CIPHER_SUITE_CCMP},
+	{"cipher-configured-count-over-tkip", cipher_configured_count_over,
+	 CIPHER_SUITE_TKIP},
+	{"cipher-wpa-partial-suite", cipher_partial_suite, OWNER_WPA},
+	{"cipher-rsn-partial-suite", cipher_partial_suite, OWNER_RSN},
+	{"cipher-configured-partial-suite", cipher_partial_suite,
+	 OWNER_CONFIGURED},
 };
 
 int main(int argc, char **argv)

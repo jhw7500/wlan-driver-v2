@@ -278,16 +278,28 @@ wlan_update_chan_statistics(mlan_private *pmpriv,
  *  if no OUI found for PTK it returns 0.
  *
  *  @param pbss_desc       A pointer to current BSS descriptor
+ *  @param body_len        Bytes of the element from ie_body to its end
  *  @return                0 on failure to find OUI, 1 on success.
  */
 static t_u8 search_oui_in_ie(mlan_adapter *pmadapter, IEBody *ie_body,
-			     t_u8 *oui)
+			     t_u32 body_len, t_u8 *oui)
 {
 	t_u8 count;
 
-	count = ie_body->PtkCnt[0];
-
 	ENTER();
+	/* An element that does not hold its group cipher, its pairwise count
+	 * and every pairwise suite that count announces carries no suite.
+	 */
+	if (body_len < sizeof(ie_body->GrpKeyOui) + sizeof(ie_body->PtkCnt)) {
+		LEAVE();
+		return MLAN_OUI_NOT_PRESENT;
+	}
+	count = ie_body->PtkCnt[0];
+	if ((t_u32)count * sizeof(ie_body->PtkBody) >
+	    body_len - sizeof(ie_body->GrpKeyOui) - sizeof(ie_body->PtkCnt)) {
+		LEAVE();
+		return MLAN_OUI_NOT_PRESENT;
+	}
 	/* There could be multiple OUIs for PTK hence
 	 * 1) Take the length.
 	 * 2) Check all the OUIs for AES.
@@ -336,7 +348,10 @@ static t_u8 is_rsn_oui_present(mlan_adapter *pmadapter,
 		ie_body = (IEBody *)(((t_u8 *)pbss_desc->prsn_ie->data) +
 				     RSN_GTK_OUI_OFFSET);
 		oui = &rsn_oui[cipher_suite][0];
-		ret = search_oui_in_ie(pmadapter, ie_body, oui);
+		ret = search_oui_in_ie(pmadapter, ie_body,
+				       pbss_desc->prsn_ie->ieee_hdr.len -
+					       RSN_GTK_OUI_OFFSET,
+				       oui);
 		if (ret) {
 			LEAVE();
 			return ret;
@@ -371,7 +386,10 @@ static t_u8 is_rsn_oui_present_in_wpa_ie(mlan_private *pmpriv,
 	    (prsn_ie->ieee_hdr.len > RSN_GTK_OUI_OFFSET)) {
 		ie_body = (IEBody *)(prsn_ie->data + RSN_GTK_OUI_OFFSET);
 		oui = &rsn_oui[cipher_suite][0];
-		ret = search_oui_in_ie(pmadapter, ie_body, oui);
+		ret = search_oui_in_ie(pmadapter, ie_body,
+				       prsn_ie->ieee_hdr.len -
+					       RSN_GTK_OUI_OFFSET,
+				       oui);
 		if (ret) {
 			LEAVE();
 			return ret;
@@ -396,14 +414,24 @@ static t_u8 is_wpa_oui_present(mlan_adapter *pmadapter,
 {
 	t_u8 *oui = MNULL;
 	IEBody *ie_body = MNULL;
+	t_u32 body_len = 0;
 	t_u8 ret = MLAN_OUI_NOT_PRESENT;
 
 	ENTER();
 	if (((pbss_desc->pwpa_ie) &&
 	     ((*(pbss_desc->pwpa_ie)).vend_hdr.element_id == WPA_IE))) {
 		ie_body = (IEBody *)pbss_desc->pwpa_ie->data;
+		/* data follows the vendor header; none of an element that ends
+		 * inside the header lies behind it
+		 */
+		if (sizeof(IEEEtypes_Header_t) +
+			    pbss_desc->pwpa_ie->vend_hdr.len >
+		    sizeof(IEEEtypes_VendorHeader_t))
+			body_len = sizeof(IEEEtypes_Header_t) +
+				   pbss_desc->pwpa_ie->vend_hdr.len -
+				   sizeof(IEEEtypes_VendorHeader_t);
 		oui = &wpa_ouis[cipher_suite][0];
-		ret = search_oui_in_ie(pmadapter, ie_body, oui);
+		ret = search_oui_in_ie(pmadapter, ie_body, body_len, oui);
 		if (ret) {
 			LEAVE();
 			return ret;
