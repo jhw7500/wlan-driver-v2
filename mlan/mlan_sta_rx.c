@@ -376,14 +376,19 @@ void wlan_process_tdls_action_frame(pmlan_private priv, t_u8 *pbuf, t_u32 len)
 					   ext_ie->ieee_hdr.len +
 						   sizeof(IEEEtypes_Header_t),
 					   sizeof(IEEEtypes_HeOp_t));
-				ext_ie->ieee_hdr.len =
+				/* The copy keeps the length of the bytes it
+				 * holds.  The received frame keeps its own:
+				 * the loop reads it to find the next element.
+				 */
+				sta_ptr->he_op.ieee_hdr.len =
 					MIN(ext_ie->ieee_hdr.len,
 					    sizeof(IEEEtypes_HeOp_t) -
 						    sizeof(IEEEtypes_Header_t));
 				DBG_HEXDUMP(MCMD_D, "Rx TDLS HE Operation",
 					    (t_u8 *)(&sta_ptr->he_op),
 					    MIN(sizeof(IEEEtypes_Header_t) +
-							ext_ie->ieee_hdr.len,
+							sta_ptr->he_op.ieee_hdr
+								.len,
 						MAX_DATA_DUMP_LEN));
 			}
 			break;
