@@ -52,6 +52,7 @@ workflows:
 
   claude-code-review:
     enabled: true
+    model: "claude-fable-5-2"
     description: "Claude automatic PR review"
 
   # OpenCode workflows (멘션 /oc 활성, auto-review 는 미사용 유지)
